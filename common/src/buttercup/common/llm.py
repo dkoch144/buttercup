@@ -148,6 +148,17 @@ def create_llm(**kwargs: Any) -> BaseChatModel:
     budget/rate enforcement, so using it directly makes ``LITELLM_MAX_BUDGET``
     ineffective. Fall back to it only when no budgeted key is provided.
     """
+    # CODEX_GATEWAY_URL is a local, OpenAI-compatible service backed by a
+    # browser-authenticated Codex session. The bearer token protects the
+    # host-to-cluster bridge; it is not an OpenAI API credential.
+    codex_gateway_url = os.environ.get("CODEX_GATEWAY_URL")
+    if codex_gateway_url:
+        return ChatOpenAI(
+            openai_api_base=codex_gateway_url.rstrip("/"),
+            openai_api_key=SecretStr(os.environ["CODEX_GATEWAY_TOKEN"]),
+            **kwargs,
+        )
+
     api_key = os.environ.get("LITELLM_API_KEY") or os.environ["BUTTERCUP_LITELLM_KEY"]
     return ChatOpenAI(
         openai_api_base=os.environ["BUTTERCUP_LITELLM_HOSTNAME"],

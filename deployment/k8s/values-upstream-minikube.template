@@ -65,6 +65,9 @@ litellm:
     apiKey: "${ANTHROPIC_API_KEY}"
   gemini:
     apiKey: "${GEMINI_API_KEY}"
+  codexGateway:
+    url: "${CODEX_GATEWAY_URL}"
+    token: "${CODEX_GATEWAY_TOKEN}"
 
 ui:
   enabled: true

@@ -78,6 +78,7 @@ This secret contains API keys for LLM providers:
 - **AZURE_API_BASE**: Azure OpenAI endpoint
 - **AZURE_API_KEY**: Azure OpenAI API key
 - **OPENAI_API_KEY**: OpenAI API key
+- **CODEX_GATEWAY_URL** / **CODEX_GATEWAY_TOKEN**: Optional private host gateway backed by a manually authenticated Codex session. When configured, Buttercup sends LLM traffic directly to this gateway instead of LiteLLM's external providers.
 - **ANTHROPIC_API_KEY**: Anthropic API key
 - **GEMINI_API_KEY**: Google Gemini API key
 

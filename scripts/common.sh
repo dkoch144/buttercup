@@ -569,6 +569,13 @@ configure_local_api_keys() {
     print_status "Generate your API key at: https://aistudio.google.com/apikey"
     configure_service "GEMINI_API_KEY" "Gemini API key" "$GEMINI_API_KEY" "<your-gemini-api-key>" false
 
+    # Local Codex Gateway (Optional)
+    print_linebreak
+    print_status "Local Codex Gateway (Optional): Uses a browser-authenticated Codex session running on this host."
+    print_status "This is not an OpenAI API key. Configure the host bridge URL and its local bearer token."
+    configure_service "CODEX_GATEWAY_URL" "Codex gateway URL" "$CODEX_GATEWAY_URL" "http://host.minikube.internal:8080/v1" false
+    configure_service "CODEX_GATEWAY_TOKEN" "Codex gateway bridge token" "$CODEX_GATEWAY_TOKEN" "<your-codex-gateway-token>" false
+
     # GitHub Personal Access Token (Optional)
     print_linebreak
     print_status "GitHub Personal Access Token (Optional): Access to private GitHub resources."
@@ -605,10 +612,16 @@ configure_local_api_keys() {
     else
         gemini_configured=true
     fi
+
+    if [ -z "$CODEX_GATEWAY_URL" ] || [ -z "$CODEX_GATEWAY_TOKEN" ] || [ "$CODEX_GATEWAY_TOKEN" = "<your-codex-gateway-token>" ]; then
+        codex_gateway_configured=false
+    else
+        codex_gateway_configured=true
+    fi
     
-    if [ "$openai_configured" = false ] && [ "$anthropic_configured" = false ] && [ "$gemini_configured" = false ]; then
-        print_error "At least one LLM API key (OpenAI, Anthropic, or Gemini) must be configured."
-        print_error "Rerun the setup and set at least one LLM API key."
+    if [ "$openai_configured" = false ] && [ "$anthropic_configured" = false ] && [ "$gemini_configured" = false ] && [ "$codex_gateway_configured" = false ]; then
+        print_error "Configure an LLM API key or a local Codex gateway URL and bridge token."
+        print_error "Rerun setup and configure at least one LLM provider."
         return 1
     fi
     

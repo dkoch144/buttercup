@@ -55,6 +55,9 @@ litellm:
     apiKey: "${ANTHROPIC_API_KEY}"
   gemini:
     apiKey: "${GEMINI_API_KEY}"
+  codexGateway:
+    url: "${CODEX_GATEWAY_URL}"
+    token: "${CODEX_GATEWAY_TOKEN}"
 
 competition-api:
   enabled: ${COMPETITION_API_ENABLED}

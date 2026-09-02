@@ -78,6 +78,7 @@ cp env.template env
 # Edit env to configure:
 # - MINIKUBE_CPU/MINIKUBE_MEMORY_GB (match your Docker Desktop resources)
 # - OPENAI_API_KEY and/or ANTHROPIC_API_KEY
+# - or CODEX_GATEWAY_URL and CODEX_GATEWAY_TOKEN for a local authenticated Codex gateway
 # - Comment out GHCR_AUTH if building locally
 
 make up
