@@ -32,5 +32,11 @@ while True:
         json={"model": "codex", "messages": [{"role": "user", "content": prompt}]},
         timeout=600,
     )
-    response.raise_for_status()
+    if not response.ok:
+        try:
+            detail = response.json().get("detail", response.text)
+        except ValueError:
+            detail = response.text
+        print(f"Gateway request failed ({response.status_code}): {detail}")
+        continue
     print("Codex:", response.json()["choices"][0]["message"]["content"])

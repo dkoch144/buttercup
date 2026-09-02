@@ -9,7 +9,9 @@ cd codex-gateway
 uv sync --extra dev
 codex login --device-auth
 export CODEX_GATEWAY_TOKEN="$(openssl rand -hex 32)"
+echo $CODEX_GATEWAY_TOKEN
 tmux new -s buttercup-codex-gateway
+export CODEX_GATEWAY_TOKEN=<value produced above from echo>
 uv run buttercup-codex-gateway
 ```
 

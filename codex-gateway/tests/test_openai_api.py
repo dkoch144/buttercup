@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from buttercup_codex_gateway.codex import CodexResult
-from buttercup_codex_gateway.openai_api import create_app
+from buttercup_codex_gateway.openai_api import _response_schema, create_app
 from buttercup_codex_gateway.settings import Settings
 
 
@@ -21,6 +21,12 @@ class FakeRunner:
 
 def app(tmp_path: Path, runner: FakeRunner):
     return create_app(Settings("test-token", tmp_path / "state.sqlite", tmp_path, "codex"), runner)
+
+
+def test_structured_output_schema_has_typed_constants() -> None:
+    schema = _response_schema([{"type": "function", "function": {"name": "cat"}}])
+    assert schema["anyOf"][0]["properties"]["kind"] == {"type": "string", "const": "message"}
+    assert schema["anyOf"][1]["properties"]["kind"] == {"type": "string", "const": "tool_calls"}
 
 
 @pytest.mark.asyncio

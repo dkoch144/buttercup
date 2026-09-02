@@ -2,7 +2,11 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 from typing import Any
+
+
+logger = logging.getLogger(__name__)
 
 
 class CodexUnavailableError(RuntimeError):
@@ -43,6 +47,7 @@ class CodexRunner:
                 result = await thread.run(prompt, output_schema=output_schema)
                 return CodexResult(text=result.final_response, thread_id=thread.id)
         except Exception as error:  # SDK errors do not have a stable public hierarchy
+            logger.exception("Codex turn failed")
             raise CodexUnavailableError(str(error)) from error
 
 

@@ -11,6 +11,24 @@ The gateway is for a single trusted workstation. Keep it on your private local n
 - A ChatGPT subscription with Codex access
 - For a local Buttercup deployment: Docker/Minikube able to reach the host at `host.minikube.internal`
 
+### Install uv
+
+`uv` creates the isolated Python environment for the gateway, installs its dependencies, and runs its commands from that environment.
+
+On macOS or Linux, install it with:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Close and reopen the terminal, then confirm that it is available:
+
+```bash
+uv --version
+```
+
+If the command is still not found, add the installer's bin directory to your shell `PATH` as instructed by the installer, then reopen the terminal again.
+
 ## 1. Install and authenticate Codex
 
 Install the gateway dependencies:
@@ -91,6 +109,10 @@ make up
 ```
 
 The local setup script accepts the Codex gateway URL and bridge token as an alternative to third-party provider keys.
+
+## 5. Validate the gateway and Buttercup
+
+Follow [VALIDATION.md](VALIDATION.md) for the staged health, pod, and end-to-end LLM checks.
 
 ## Operational notes
 

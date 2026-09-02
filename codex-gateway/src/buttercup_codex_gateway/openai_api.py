@@ -51,7 +51,7 @@ def _response_schema(tools: list[dict[str, Any]] | None) -> dict[str, Any]:
     """Codex output schema; tool names/arguments are additionally checked by callers."""
     message = {
         "type": "object",
-        "properties": {"kind": {"const": "message"}, "content": {"type": "string"}},
+        "properties": {"kind": {"type": "string", "const": "message"}, "content": {"type": "string"}},
         "required": ["kind", "content"],
         "additionalProperties": False,
     }
@@ -63,7 +63,7 @@ def _response_schema(tools: list[dict[str, Any]] | None) -> dict[str, Any]:
             {
                 "type": "object",
                 "properties": {
-                    "kind": {"const": "tool_calls"},
+                    "kind": {"type": "string", "const": "tool_calls"},
                     "calls": {
                         "type": "array",
                         "items": {
