@@ -89,7 +89,9 @@ Define Docker Host environment variable for Unix socket
       key: {{ .secretKey }}
 - name: BUTTERCUP_LITELLM_HOSTNAME
   value: {{ include "buttercup.core.litellmEndpoint" . }}
-{{- if .Values.litellm.codexGateway.url }}
+# These remain empty when the gateway is not configured. They are present in
+# every subchart because subcharts receive only global values, not the parent
+# chart's `litellm` map.
 - name: CODEX_GATEWAY_URL
   valueFrom:
     secretKeyRef:
@@ -100,7 +102,6 @@ Define Docker Host environment variable for Unix socket
     secretKeyRef:
       name: {{ .Release.Name }}-litellm-api-secrets
       key: CODEX_GATEWAY_TOKEN
-{{- end }}
 {{- end }}
 
 {{- define "buttercup.env.telemetry" }}
@@ -416,4 +417,3 @@ Service-specific environment variables that utilize the standardized variables
       name: ghcr
       key: username
 {{- end }}
-

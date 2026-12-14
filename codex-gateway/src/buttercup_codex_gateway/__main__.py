@@ -12,7 +12,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings.from_environment()
     settings.workspace.mkdir(parents=True, exist_ok=True)
-    uvicorn.run(create_app(settings), host="0.0.0.0", port=8080)
+    uvicorn.run(create_app(settings), host=settings.host, port=8080)
 
 
 if __name__ == "__main__":

@@ -40,6 +40,30 @@ BUTTERCUP_NAMESPACE=${BUTTERCUP_NAMESPACE:-crs}
 DEPLOY_CLUSTER=${DEPLOY_CLUSTER:-true}
 DEPLOY_SIGNOZ=${DEPLOY_SIGNOZ:-false}
 CLUSTER_TYPE=${CLUSTER_TYPE:-minikube}
+if [ "$DEPLOY_CLUSTER" = "false" ]; then
+	: "${BUTTERCUP_KUBE_CONTEXT:?Set BUTTERCUP_KUBE_CONTEXT for an externally managed cluster}"
+elif [ "$CLUSTER_TYPE" != "aks" ]; then
+	BUTTERCUP_KUBE_CONTEXT=minikube
+fi
+
+cluster_kubectl() {
+	command kubectl --context "$BUTTERCUP_KUBE_CONTEXT" "$@"
+}
+
+cluster_helm() {
+	command helm --kube-context "$BUTTERCUP_KUBE_CONTEXT" "$@"
+}
+
+verify_cluster_context() {
+	if [ -z "${BUTTERCUP_KUBE_CONTEXT:-}" ]; then
+		echo "A Kubernetes context is required." >&2
+		return 1
+	fi
+	if ! cluster_kubectl --request-timeout=10s get --raw=/readyz >/dev/null; then
+		echo "Cannot reach Kubernetes context '$BUTTERCUP_KUBE_CONTEXT'." >&2
+		return 1
+	fi
+}
 
 if [ "$DEPLOY_CLUSTER" = "true" ] && [ "$CLUSTER_TYPE" = "aks" ]; then
 	echo -e "${GRN}Current azure account status:${NC}"
@@ -85,7 +109,8 @@ up() {
 				echo -e "${BLU}Retrieving credentials to access AKS cluster${NC}"
 				#retrieve credentials to access AKS cluster
 
-				az aks get-credentials --resource-group "$RESOURCE_GROUP_NAME" --name "$KUBERNETES_CLUSTER_NAME"
+				BUTTERCUP_KUBE_CONTEXT="$KUBERNETES_CLUSTER_NAME"
+				az aks get-credentials --resource-group "$RESOURCE_GROUP_NAME" --name "$KUBERNETES_CLUSTER_NAME" --context "$BUTTERCUP_KUBE_CONTEXT"
 				;;
 			*)
 				echo -e "${BLU}Deploying minikube cluster${NC}"
@@ -95,7 +120,8 @@ up() {
 				MINIKUBE_DISK_GB="${MINIKUBE_DISK_GB:-80}"
 
 				echo -e "${BLU}Using Minikube configuration: CPU=${MINIKUBE_CPU}, Memory=${MINIKUBE_MEMORY_GB}GB, Disk=${MINIKUBE_DISK_GB}GB${NC}"
-				minikube status | grep -q "kubelet: Running" || minikube start \
+				minikube -p minikube status | grep -q "kubelet: Running" || minikube -p minikube start \
+					--keep-context \
 					--force \
 					--extra-config=kubeadm.skip-phases=preflight \
 					--cpus="${MINIKUBE_CPU}" \
@@ -104,7 +130,7 @@ up() {
 					--driver=docker \
 					--kubernetes-version=stable
 				echo -e "${GRN}Minikube cluster status:${NC}"
-				minikube status
+				minikube -p minikube status
 
 				# Resize /dev/shm inside minikube for corpus tmpfs storage.
 				# Minikube docker driver defaults to 64MB, which is too small for fuzzing corpus data
@@ -114,7 +140,8 @@ up() {
 				fi
 
 				echo -e "${BLU}Building local docker images${NC}"
-				eval "$(minikube docker-env --shell bash)"
+				minikube_docker_env=$(minikube -p minikube docker-env --shell bash)
+				eval "$minikube_docker_env"
 
 				# Authenticate with GitHub Container Registry for Docker builds
 				if [ -n "$GHCR_AUTH" ]; then
@@ -160,13 +187,14 @@ up() {
 		esac
 	fi
 
+	verify_cluster_context
 	# Create namespace if it doesn't exist
-	kubectl create namespace "$BUTTERCUP_NAMESPACE" || true
+	cluster_kubectl create namespace "$BUTTERCUP_NAMESPACE" || true
 
 	# Set secrets
 	echo -e "${BLU}Creating ghcr secret${NC}"
-	kubectl delete secret ghcr --namespace "$BUTTERCUP_NAMESPACE" || true
-	kubectl create secret generic ghcr \
+	cluster_kubectl delete secret ghcr --namespace "$BUTTERCUP_NAMESPACE" || true
+	cluster_kubectl create secret generic ghcr \
 		--namespace "$BUTTERCUP_NAMESPACE" \
 		--from-literal=pat="$GHCR_PAT" \
 		--from-literal=username="$GHCR_USERNAME" \
@@ -174,17 +202,17 @@ up() {
 
 	echo -e "${BLU}Creating CRS_INSTANCE_ID${NC}"
 	CRS_INSTANCE_ID=$(echo "$RANDOM" | md5sum | head -c 20)
-	kubectl create configmap crs-instance-id \
+	cluster_kubectl create configmap crs-instance-id \
 		--namespace "$BUTTERCUP_NAMESPACE" \
 		--from-literal=crs-instance-id="$CRS_INSTANCE_ID" || echo -e "${GRN}crs-instance-id configmap already exists${NC}"
 
-	CRS_INSTANCE_ID=$(kubectl get configmap crs-instance-id \
+	CRS_INSTANCE_ID=$(cluster_kubectl get configmap crs-instance-id \
 		--namespace "$BUTTERCUP_NAMESPACE" \
 		-o jsonpath='{.data.crs-instance-id}')
 	echo -e "${GRN}CRS_INSTANCE_ID is $CRS_INSTANCE_ID${NC}"
 
 if [[ -n "${DOCKER_USERNAME}" ]] && [[ -n "${DOCKER_PAT}" ]]; then
-	kubectl create secret docker-registry docker-auth \
+	cluster_kubectl create secret docker-registry docker-auth \
 		--namespace "$BUTTERCUP_NAMESPACE" \
 		--docker-server=docker.io \
 		--docker-username="$DOCKER_USERNAME" \
@@ -202,7 +230,7 @@ fi
 		-subj "/CN=${REGISTRY_CACHE_HOST}" \
 		-addext "subjectAltName=DNS:${REGISTRY_CACHE_HOST},DNS:registry-cache,DNS:registry-cache.${BUTTERCUP_NAMESPACE},DNS:ghcr.io"
 
-	kubectl create secret tls registry-cache-tls \
+	cluster_kubectl create secret tls registry-cache-tls \
 		--namespace "$BUTTERCUP_NAMESPACE" \
 		--key=/tmp/registry-cache.key \
 		--cert=/tmp/registry-cache.crt || echo -e "${GRN}registry-cache-tls secret already exists${NC}"
@@ -210,17 +238,17 @@ fi
 
 	#deploy kubernetes resources in AKS cluster
 	if [ "$TAILSCALE_ENABLED" = "true" ]; then
-		kubectl apply -k k8s/base/tailscale-operator/
-		kubectl apply -k k8s/base/tailscale-dns/
+		cluster_kubectl apply -k k8s/base/tailscale-operator/
+		cluster_kubectl apply -k k8s/base/tailscale-dns/
 
 		echo -e "${BLU}Waiting for the service nameserver to exist${NC}"
-		timeout 5m bash -c "until kubectl get svc -n tailscale nameserver > /dev/null 2>&1; do sleep 1; done" || echo -e "${RED}Error: nameserver failed to exist within 5 minutes${NC}"
+		timeout 5m bash -c 'until "$@" >/dev/null 2>&1; do sleep 1; done' _ kubectl --context "$BUTTERCUP_KUBE_CONTEXT" get svc -n tailscale nameserver || echo -e "${RED}Error: nameserver failed to exist within 5 minutes${NC}"
 		echo -e "${BLU}Waiting for nameserver to have a valid ClusterIP${NC}"
-		timeout 5m bash -c "until kubectl get svc -n tailscale nameserver -o jsonpath='{.spec.clusterIP}' | grep -v '<none>' > /dev/null 2>&1; do sleep 1; done" || echo -e "${RED}Error: nameserver failed to obtain a valid CLusterIP within 5 minutes${NC}"
-		TS_DNS_IP=$(kubectl get svc -n tailscale nameserver -o jsonpath='{.spec.clusterIP}')
+		timeout 5m bash -c 'until "$@" | grep -v "<none>" >/dev/null 2>&1; do sleep 1; done' _ kubectl --context "$BUTTERCUP_KUBE_CONTEXT" get svc -n tailscale nameserver -o jsonpath='{.spec.clusterIP}'  || echo -e "${RED}Error: nameserver failed to obtain a valid CLusterIP within 5 minutes${NC}"
+		TS_DNS_IP=$(cluster_kubectl get svc -n tailscale nameserver -o jsonpath='{.spec.clusterIP}')
 		envsubst <k8s/base/tailscale-coredns/coredns-custom.template >k8s/base/tailscale-coredns/coredns-custom.yaml
 
-		kubectl apply -k k8s/base/tailscale-coredns/
+		cluster_kubectl apply -k k8s/base/tailscale-coredns/
 	fi
 
 	# Install buttercup CRS
@@ -228,18 +256,22 @@ fi
 	umask 077 # Ensure new files are created with permissions only for current user
 	VALUES_TEMPLATE=${BUTTERCUP_K8S_VALUES_TEMPLATE:-k8s/values-aks.template}
 	envsubst <"$VALUES_TEMPLATE" >k8s/values-overrides.crs-architecture.yaml
-	helm upgrade --install buttercup --namespace "$BUTTERCUP_NAMESPACE" ./k8s -f ./k8s/values-overrides.crs-architecture.yaml --create-namespace
+	cluster_helm upgrade --install buttercup --namespace "$BUTTERCUP_NAMESPACE" ./k8s -f ./k8s/values-overrides.crs-architecture.yaml --create-namespace
 	umask 022 # Reset umask to default value
 
 	if [ "$TAILSCALE_ENABLED" = "true" ]; then
-		kubectl apply -k k8s/base/tailscale-connections/
+		cluster_kubectl apply -k k8s/base/tailscale-connections/
 		echo -e "${BLU}Waiting for ingress hostname DNS registration${NC}"
-		timeout 5m bash -c 'until kubectl get ingress -n '"$BUTTERCUP_NAMESPACE"' buttercup-task-server -o jsonpath='"'"'{.status.loadBalancer.ingress[0].hostname}'"'"' | grep -q "."; do sleep 1; done' || echo -e "${BLU}Error: Ingress hostname failed to be to set within 5 minutes${NC}"
-		INGRESS_HOSTNAME=$(kubectl get ingress -n "$BUTTERCUP_NAMESPACE" buttercup-task-server -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+		timeout 5m bash -c 'until "$@" | grep -q "."; do sleep 1; done' _ kubectl --context "$BUTTERCUP_KUBE_CONTEXT" get ingress -n "$BUTTERCUP_NAMESPACE" buttercup-task-server -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' || echo -e "${BLU}Error: Ingress hostname failed to be to set within 5 minutes${NC}"
+		INGRESS_HOSTNAME=$(cluster_kubectl get ingress -n "$BUTTERCUP_NAMESPACE" buttercup-task-server -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
 		echo -e "${GRN}Your ingress DNS hostname is $INGRESS_HOSTNAME${NC}"
 	fi
 
 	echo -e "${GRN}Buttercup CRS installation complete${NC}"
+	if [ "${WAIT_FOR_CRS:-false}" = "true" ]; then
+		BUTTERCUP_KUBE_CONTEXT="$BUTTERCUP_KUBE_CONTEXT" BUTTERCUP_NAMESPACE="$BUTTERCUP_NAMESPACE" \
+			make -C "$SCRIPT_DIR/.." crs-instance-id wait-crs
+	fi
 }
 
 #destroy the AKS cluster and kubernetes resources function
@@ -252,7 +284,7 @@ down() {
 				terraform apply -destroy -auto-approve
 				;;
 			*)
-				minikube stop
+				minikube -p minikube stop
 				;;
 		esac
 	fi
@@ -260,36 +292,28 @@ down() {
 
 # destroys the kubernetes resources only
 down-k8s() {
-	set +e
 	echo -e "${BLU}Configuring kubectl context${NC}"
-	if [ "$DEPLOY_CLUSTER" = "true" ]; then
-		case "$CLUSTER_TYPE" in
-			"aks")
-				terraform init
-
-				#set resource group name and kubernetes cluster name variables from terraform outputs
-				KUBERNETES_CLUSTER_NAME=$(terraform output -raw kubernetes_cluster_name)
-				RESOURCE_GROUP_NAME=$(terraform output -raw resource_group_name)
-
-				az aks get-credentials --resource-group "$RESOURCE_GROUP_NAME" --name "$KUBERNETES_CLUSTER_NAME"
-				;;
-			*)
-				kubectl config use-context minikube
-				;;
-		esac
+	if [ "$DEPLOY_CLUSTER" = "true" ] && [ "$CLUSTER_TYPE" = "aks" ]; then
+		terraform init
+		KUBERNETES_CLUSTER_NAME=$(terraform output -raw kubernetes_cluster_name)
+		RESOURCE_GROUP_NAME=$(terraform output -raw resource_group_name)
+		BUTTERCUP_KUBE_CONTEXT="$KUBERNETES_CLUSTER_NAME"
+		az aks get-credentials --resource-group "$RESOURCE_GROUP_NAME" --name "$KUBERNETES_CLUSTER_NAME" --context "$BUTTERCUP_KUBE_CONTEXT"
 	fi
+	verify_cluster_context
+	set +e
 	echo -e "${BLU}Deleting Kubernetes resource${NC}"
 	set -x
-	kubectl delete -k k8s/base/tailscale-connections/
-	helm uninstall --wait --namespace "$BUTTERCUP_NAMESPACE" buttercup
+	cluster_kubectl delete -k k8s/base/tailscale-connections/
+	cluster_helm uninstall --wait --namespace "$BUTTERCUP_NAMESPACE" buttercup
 	# Remove finalizers from clickhouse installation as stated in https://signoz.io/docs/operate/kubernetes/#uninstall-signoz
 	# Without this, the namespace would not be deleted
-	kubectl -n "$BUTTERCUP_NAMESPACE" patch clickhouseinstallations.clickhouse.altinity.com/buttercup-clickhouse -p '{"metadata":{"finalizers":[]}}' --type=merge
-	kubectl delete -k k8s/base/tailscale-coredns/
-	kubectl delete -k k8s/base/tailscale-dns/
-	kubectl delete -k k8s/base/tailscale-operator/
-	kubectl delete secret ghcr --namespace "$BUTTERCUP_NAMESPACE"
-	kubectl delete namespace "$BUTTERCUP_NAMESPACE"
+	cluster_kubectl -n "$BUTTERCUP_NAMESPACE" patch clickhouseinstallations.clickhouse.altinity.com/buttercup-clickhouse -p '{"metadata":{"finalizers":[]}}' --type=merge
+	cluster_kubectl delete -k k8s/base/tailscale-coredns/
+	cluster_kubectl delete -k k8s/base/tailscale-dns/
+	cluster_kubectl delete -k k8s/base/tailscale-operator/
+	cluster_kubectl delete secret ghcr --namespace "$BUTTERCUP_NAMESPACE"
+	cluster_kubectl delete namespace "$BUTTERCUP_NAMESPACE"
 	set +x
 	echo -e "${GRN}Cleanup complete.${NC}"
 	echo -e "${BLU}Note: If you plan to redeploy and access SigNoz, clear your browser cookies for http://localhost:33301 to avoid login issues.${NC}"

@@ -5,8 +5,7 @@ import uuid
 
 import requests
 
-
-url = os.environ.get("CODEX_GATEWAY_URL", "http://127.0.0.1:8080")
+url = os.environ.get("CODEX_GATEWAY_URL", "http://127.0.0.1:8080/v1").rstrip("/")
 token = os.environ["CODEX_GATEWAY_TOKEN"]
 conversation_id = str(uuid.uuid4())
 
@@ -22,7 +21,7 @@ while True:
     if not prompt:
         continue
     response = requests.post(
-        f"{url}/v1/chat/completions",
+        f"{url}/chat/completions",
         headers={
             "Authorization": f"Bearer {token}",
             "X-Application-ID": "manual-chat",

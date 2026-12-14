@@ -277,15 +277,16 @@ setup_config_file() {
     print_status "Setting up configuration..."
     
     if [ ! -f "deployment/env" ]; then
-        cp deployment/env.template deployment/env
+        (umask 077; cp deployment/env.template deployment/env) || return 1
         print_success "Configuration file created from template"
     else
+        chmod 600 deployment/env || return 1
         print_warning "Configuration file already exists"
         if [ "$overwrite_existing" = "true" ]; then
             read -r -p "Do you want to overwrite it? (y/N): " -n 1
             echo
             if [[ $REPLY =~ ^[Yy]$ ]]; then
-                cp deployment/env.template deployment/env
+                cp deployment/env.template deployment/env || return 1
                 print_success "Configuration file overwritten"
             fi
         fi
@@ -573,7 +574,12 @@ configure_local_api_keys() {
     print_linebreak
     print_status "Local Codex Gateway (Optional): Uses a browser-authenticated Codex session running on this host."
     print_status "This is not an OpenAI API key. Configure the host bridge URL and its local bearer token."
-    configure_service "CODEX_GATEWAY_URL" "Codex gateway URL" "$CODEX_GATEWAY_URL" "http://host.minikube.internal:8080/v1" false
+    local codex_gateway_default_url="http://host.minikube.internal:8080/v1"
+    if command_exists docker && [ "$(docker info --format '{{.Name}}' 2>/dev/null)" = "docker-desktop" ]; then
+        codex_gateway_default_url="http://host.docker.internal:8080/v1"
+    fi
+    print_status "For Minikube on this host, enter $codex_gateway_default_url or press Enter to skip."
+    configure_service "CODEX_GATEWAY_URL" "Codex gateway URL" "$CODEX_GATEWAY_URL" "$codex_gateway_default_url" false
     configure_service "CODEX_GATEWAY_TOKEN" "Codex gateway bridge token" "$CODEX_GATEWAY_TOKEN" "<your-codex-gateway-token>" false
 
     # GitHub Personal Access Token (Optional)

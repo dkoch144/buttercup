@@ -1,108 +1,69 @@
 # Validating Buttercup with the Codex Gateway
 
-Validate the system in order. Each step proves one boundary before you depend on it in a Buttercup workload.
+Use harmless prompts and synthetic tool results to check the subscription path.
 
-## 1. Verify the local gateway
+## 1. Verify gateway reachability
 
-The tmux gateway session must be running. Check its health endpoint:
-
-```bash
-curl http://127.0.0.1:8080/healthz
-```
-
-Expected output:
-
-```json
-{"status":"ok"}
-```
-
-Then make a real Codex request:
+With the gateway running, check its health endpoint. For a host-only gateway:
 
 ```bash
-cd /path/to/buttercup/codex-gateway
-export CODEX_GATEWAY_TOKEN="<your bridge token>"
-uv run python examples/manual_chat.py
+curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-Enter a short prompt such as `Reply with exactly: gateway works`. A successful response proves the locally authenticated Codex session and the gateway's structured-output configuration are working.
-
-If this returns HTTP 503, inspect the gateway's tmux output. Re-authenticate with `codex login --device-auth` when the error reports an unavailable or expired Codex session.
-
-## 2. Deploy Buttercup with gateway configuration
-
-Set the local deployment environment values:
+For native Docker Engine Minikube, check it from the node after selecting the private listener in [SETUP.md](SETUP.md):
 
 ```bash
-export CODEX_GATEWAY_URL="http://host.minikube.internal:8080/v1"
-export CODEX_GATEWAY_TOKEN="<your bridge token>"
+minikube -p minikube ssh -- 'curl -fsS --max-time 5 http://host.minikube.internal:8080/healthz'
 ```
 
-For the generated `deployment/env` file, leave the external provider keys empty. Start the normal deployment:
+Expect `{"status":"ok"}`. With Docker Desktop, use the hostname you verified from Minikube. The health endpoint confirms reachability.
+
+## 2. Verify text and tool responses
+
+From the repo root, start a subshell so the bridge token stays scoped to the check:
 
 ```bash
-cd /path/to/buttercup/deployment
-make up
+(
+  read -rsp 'Gateway bridge token: ' CODEX_GATEWAY_TOKEN
+  printf '\n'
+  export CODEX_GATEWAY_TOKEN
+  export CODEX_GATEWAY_URL=http://127.0.0.1:8080/v1
+  cd codex-gateway
+  uv run --locked python examples/smoke_test.py
+)
 ```
 
-Wait for core services, patcher, and seed generator pods:
+Replace `127.0.0.1` with the private listener IP if you configured one. Expect `Text completion passed` and `Tool round trip passed`. The script executes only an in-memory addition and sends its result back through the gateway.
+
+## 3. Check an existing Buttercup deployment
+
+For a fresh configuration, use `./scripts/setup-local.sh` to generate unique credentials. For an existing configuration, update `deployment/env` in place and keep it at mode `0600`.
+
+Run these checks after the `minikube` profile is running and Buttercup is deployed. If you changed the URL or token, apply the edited `deployment/env` through the existing Helm release first. The [`up` target](../deployment/Makefile) in `deployment/` renders the env values and applies `buttercup-litellm-api-secrets`. Editing the file alone leaves the previous Secret in Kubernetes.
+
+After the release update succeeds, restart the pods so they read the updated Secret. These commands target the default local Minikube profile and `crs` namespace:
 
 ```bash
-kubectl get pods -n crs
+kubectl --context=minikube -n crs rollout restart deployment/buttercup-patcher deployment/buttercup-seed-gen
+kubectl --context=minikube -n crs rollout status deployment/buttercup-patcher --timeout=180s
+kubectl --context=minikube -n crs rollout status deployment/buttercup-seed-gen --timeout=180s
 ```
 
-The relevant pods should report `Running`. Use the repository diagnostic script when pods are pending or restarting:
+Check the configured URL and send one text request through Buttercup's shared LLM client:
 
 ```bash
-./diagnose.sh
-```
-
-## 3. Confirm a Buttercup pod received gateway configuration
-
-Find a patcher pod and inspect only the gateway URL, never the token value:
-
-```bash
-kubectl get pods -n crs
-kubectl exec -n crs <patcher-pod-name> -- env | grep '^CODEX_GATEWAY_URL='
-```
-
-Expected output is the configured `host.minikube.internal` URL. If it is absent, recreate the deployment after confirming the values generated from `deployment/env` contain both Codex gateway settings.
-
-## 4. Execute one LLM request from Buttercup
-
-Run a direct call through Buttercup's shared LLM factory in the patcher pod:
-
-```bash
-kubectl exec -it -n crs <patcher-pod-name> -- python -c '
+kubectl --context=minikube -n crs exec deployment/buttercup-patcher -c patcher -- printenv CODEX_GATEWAY_URL
+kubectl --context=minikube -n crs exec deployment/buttercup-patcher -c patcher -- python -c '
 from buttercup.common.llm import create_default_llm
 print(create_default_llm().invoke("Reply with exactly: buttercup gateway works").content)
 '
 ```
 
-Expected output:
-
-```text
-buttercup gateway works
-```
-
-At the same time, the tmux gateway session should log a completion request. This proves the request originated in Buttercup and did not use an external provider credential.
-
-## 5. Validate workloads
-
-Inspect the patcher and seed-generator logs while submitting a normal challenge task through your usual CRS workflow:
-
-```bash
-kubectl logs -n crs <patcher-pod-name> --tail=100
-kubectl logs -n crs <seed-gen-pod-name> --tail=100
-```
-
-Success means both components process work without `OPENAI_API_KEY`, Anthropic, Gemini, LiteLLM upstream, gateway-authentication, or structured-tool-call errors. The gateway tmux output should show requests from both workloads.
-
-## Failure guide
+Expect the configured private gateway URL, then `buttercup gateway works` and an HTTP 200 in the gateway log.
 
 | Symptom | Check |
 | --- | --- |
-| Gateway manual request returns 503 | Inspect the tmux log and rerun `codex login --device-auth` if authentication expired. |
-| Pod cannot reach the gateway | Confirm the host bridge URL is `host.minikube.internal:8080`, the gateway is running, and its bridge token matches. |
-| `CODEX_GATEWAY_URL` is absent in a pod | Recheck `deployment/env`, regenerate deployment values, then redeploy. |
-| Pod is Pending or restarting | Run `deployment/diagnose.sh` and inspect its pod events and logs. |
-| Tool-call response fails in seed generation | Capture the gateway error body and the seed-generator log around the failing request. |
+| HTTP 401 | Compare the bridge token used by the client or pod with the token used to start the gateway. |
+| HTTP 502 | Inspect the response detail for an invalid or empty function call. |
+| HTTP 503 | Inspect the Codex error in the gateway terminal. Renew the login if it reports an expired session. |
+| Connection refused | Confirm the gateway is listening on the private address reachable from the client. |

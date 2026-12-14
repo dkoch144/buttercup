@@ -48,12 +48,13 @@ validate:
 
 wait-crs:
 	@echo "Waiting for CRS deployment to be ready..."
-	@if ! kubectl get namespace $${BUTTERCUP_NAMESPACE:-crs} >/dev/null 2>&1; then \
-		echo "Error: CRS namespace not found. Deploy first with 'make deploy'."; \
-		exit 1; \
-	fi
-	@while true; do \
-		PENDING=$$(kubectl get pods -n $${BUTTERCUP_NAMESPACE:-crs} --no-headers 2>/dev/null | grep -v 'Completed' | grep -v 'Running' | wc -l); \
+	@set --; \
+	if [ -n "$${BUTTERCUP_KUBE_CONTEXT:-}" ]; then set -- --context "$$BUTTERCUP_KUBE_CONTEXT"; fi; \
+	kubectl "$$@" --request-timeout=10s get namespace "$${BUTTERCUP_NAMESPACE:-crs}" >/dev/null || exit 1; \
+	while true; do \
+		PODS=$$(kubectl "$$@" --request-timeout=10s get pods -n "$${BUTTERCUP_NAMESPACE:-crs}" --no-headers) || exit 1; \
+		if [ -z "$$PODS" ]; then echo "No CRS pods yet. Waiting..."; sleep 5; continue; fi; \
+		PENDING=$$(printf '%s\n' "$$PODS" | awk 'NF && $$3 != "Completed" && $$3 != "Running" {count++} END {print count+0}'); \
 		if [ "$$PENDING" -eq 0 ]; then \
 			echo "All CRS pods are running."; \
 			break; \
@@ -78,11 +79,10 @@ check-crs:
 
 crs-instance-id:
 	@echo "Getting CRS instance ID..."
-	@if ! kubectl get namespace $${BUTTERCUP_NAMESPACE:-crs} >/dev/null 2>&1; then \
-		echo "Error: CRS namespace not found. Deploy first with 'make deploy'."; \
-		exit 1; \
-	fi
-	echo "CRS instance ID: $$(kubectl get configmap -n $${BUTTERCUP_NAMESPACE:-crs} crs-instance-id -o jsonpath='{.data.crs-instance-id}')"
+	@set --; \
+	if [ -n "$${BUTTERCUP_KUBE_CONTEXT:-}" ]; then set -- --context "$$BUTTERCUP_KUBE_CONTEXT"; fi; \
+	ID=$$(kubectl "$$@" --request-timeout=10s get configmap -n "$${BUTTERCUP_NAMESPACE:-crs}" crs-instance-id -o jsonpath='{.data.crs-instance-id}') || exit 1; \
+	echo "CRS instance ID: $$ID"
 
 deploy:
 	@echo "Deploying environment..."
@@ -106,9 +106,7 @@ deploy:
 			exit 1; \
 		fi; \
 	fi
-	cd deployment && make up
-	make crs-instance-id
-	make wait-crs
+	WAIT_FOR_CRS=true $(MAKE) -C deployment up
 
 status:
 	@echo "----------PODS------------"
